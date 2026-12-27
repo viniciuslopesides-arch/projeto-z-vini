@@ -17,28 +17,34 @@ const auth = getAuth(app);
 // Mapeamento dos elementos do index.html
 const emailInput = document.getElementById('email');
 const passwordInput = document.getElementById('password');
+const loginForm = document.getElementById('loginForm');
 const btnLogin = document.getElementById('btnLogin');
 const btnReset = document.getElementById('btnReset');
 const messageDiv = document.getElementById('message');
 
+function showMessage(text, type) {
+    messageDiv.className = type;
+    messageDiv.innerText = text;
+}
+
 // --- FUNÇÃO DE LOGIN ---
-btnLogin.onclick = async () => {
+loginForm.onsubmit = async (event) => {
+    event.preventDefault();
     const email = emailInput.value;
     const password = passwordInput.value;
 
     if(!email || !password) {
-        messageDiv.style.color = "#ff4444";
-        messageDiv.innerText = "PREENCHA TODOS OS CAMPOS";
+        showMessage("Preencha todos os campos.", "error");
         return;
     }
 
+    btnLogin.disabled = true;
     try {
         // Mantém o usuário logado mesmo se fechar a aba
         await setPersistence(auth, browserLocalPersistence);
         await signInWithEmailAndPassword(auth, email, password);
         
-        messageDiv.style.color = "var(--accent)";
-        messageDiv.innerText = "ACESSO AUTORIZADO! ENTRANDO...";
+        showMessage("Acesso autorizado. Entrando...", "ok");
         
         // REDIRECIONAMENTO: Ajustado para o nome do seu arquivo (dash.html)
         setTimeout(() => {
@@ -46,8 +52,8 @@ btnLogin.onclick = async () => {
         }, 800);
 
     } catch (error) {
-        messageDiv.style.color = "#ff4444";
-        messageDiv.innerText = "ERRO: ACESSO NEGADO";
+        showMessage("E-mail ou senha não conferem.", "error");
+        btnLogin.disabled = false;
         console.error(error);
     }
 };

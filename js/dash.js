@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
-import { getFirestore, collection, addDoc, onSnapshot, query, where, orderBy, doc, deleteDoc, getDocs, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { getFirestore, collection, addDoc, onSnapshot, query, where, orderBy, doc, deleteDoc, getDocs, updateDoc, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
 // --- CONFIGURAÇÃO DO FIREBASE ---
 const firebaseConfig = {
@@ -23,14 +23,53 @@ let docAtivoId = null;     // ID do cliente selecionado no modal
 let saldoTemp = 0;         // Controle temporário de saldo de cortes
 let restanteTemp = 0;      // Controle temporário de valor pendente
 let deferredPrompt;        // Armazena o evento de instalação do PWA
+let vendasAbertas = [];    // Vendas do caixa aberto (para o faturamento do mês)
+let fechamentos = [];      // Histórico de fechamentos
+
+// --- UTILITÁRIOS ---
+const $ = (id) => document.getElementById(id);
+const moeda = (v) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+// Aceita "1.234,50", "1234,50" e "1234.50"
+const lerValor = (texto) => {
+    const t = String(texto).trim();
+    return parseFloat(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t);
+};
+
+// Data do Firestore (ou de backup). Sem data = gravação ainda pendente, conta como agora
+const paraData = (d) => d && d.seconds ? new Date(d.seconds * 1000) : new Date();
+const noMesAtual = (d) => {
+    const data = paraData(d), hoje = new Date();
+    return data.getMonth() === hoje.getMonth() && data.getFullYear() === hoje.getFullYear();
+};
+
+// Cria elementos usando textContent, para nomes digitados nunca virarem HTML
+const el = (tag, classe, texto) => {
+    const node = document.createElement(tag);
+    if (classe) node.className = classe;
+    if (texto !== undefined) node.textContent = texto;
+    return node;
+};
+
+// Mostra a lista ou o aviso de vazio
+const alternar = (lista, vazio, temItens) => {
+    $(lista).hidden = !temItens;
+    $(vazio).hidden = temItens;
+};
+
+// Evita registro em dobro com toques repetidos
+const comBloqueio = async (botao, acao) => {
+    botao.disabled = true;
+    try { await acao(); }
+    catch (erro) { console.error(erro); alert("Não foi possível salvar. Tente novamente."); }
+    finally { botao.disabled = false; }
+};
 
 // --- LÓGICA PWA (INSTALAÇÃO NO CELULAR) ---
-// Detecta se o navegador permite a instalação do app
+// Guarda o convite de instalação para usar na linha "Instalar no celular"
 window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredPrompt = e;
-    const container = document.getElementById('installContainer');
-    if(container) container.style.display = 'block'; // Mostra o banner de instalação
 });
 
 // --- SEGURANÇA E ACESSO ---
@@ -38,7 +77,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 onAuthStateChanged(auth, user => {
     if(user) { 
         const display = document.getElementById('user-display');
-        if(display) display.innerText = `CONECTADO: ${user.email.split('@')[0].toUpperCase()}`;
+        if(display) display.innerText = user.email.split('@')[0];
         core(); // Inicia o monitoramento de dados
     } else { 
         window.location.href = "index.html"; // Expulsa se não estiver logado
@@ -52,174 +91,212 @@ function core() {
     // 1. MONITORAR CAIXA DO DIA (Vendas_dia)
     onSnapshot(query(collection(db, "vendas_dia"), where("userId", "==", uid)), snap => {
         let cx = { Pix: 0, Dinheiro: 0, Débito: 0, Crédito: 0, Total: 0 };
-        snap.forEach(d => { 
-            const v = d.data(); 
-            if(cx[v.metodo] !== undefined) cx[v.metodo] += v.valor; 
-            cx.Total += v.valor; 
+        vendasAbertas = [];
+        snap.forEach(d => {
+            const v = d.data();
+            vendasAbertas.push(v);
+            if(cx[v.metodo] !== undefined) cx[v.metodo] += v.valor;
+            cx.Total += v.valor;
         });
         // Atualiza a UI das Finanças
-        document.getElementById('f-total').innerText = `R$ ${cx.Total.toFixed(2)}`;
-        document.getElementById('f-pix').innerText = `R$ ${cx.Pix.toFixed(2)}`;
-        document.getElementById('f-dinheiro').innerText = `R$ ${cx.Dinheiro.toFixed(2)}`;
-        document.getElementById('f-debito').innerText = `R$ ${cx.Débito.toFixed(2)}`;
-        document.getElementById('f-credito').innerText = `R$ ${cx.Crédito.toFixed(2)}`;
+        $('f-total').innerText = moeda(cx.Total);
+        $('f-pix').innerText = moeda(cx.Pix);
+        $('f-dinheiro').innerText = moeda(cx.Dinheiro);
+        $('f-debito').innerText = moeda(cx.Débito);
+        $('f-credito').innerText = moeda(cx.Crédito);
+        atualizarFaturamento();
     });
 
     // 2. MONITORAR LISTA DE PLANOS
     onSnapshot(query(collection(db, "planos"), where("userId", "==", uid)), snap => {
-        const sel = document.getElementById('c-plano');
-        const pList = document.getElementById('lista-planos-gestao');
-        if(sel) sel.innerHTML = ""; 
-        if(pList) pList.innerHTML = "";
+        const sel = $('c-plano');
+        const pList = $('lista-planos-gestao');
+        const escolhido = sel.value;
+        planosLocal = {};
+        sel.replaceChildren(new Option("Escolha o serviço", ""));
+        pList.replaceChildren();
         snap.forEach(d => {
-            planosLocal[d.id] = d.data();
-            if(sel) sel.innerHTML += `<option value="${d.id}">${d.data().nome}</option>`;
-            if(pList) pList.innerHTML += `
-                <div class="gold-card" style="display:flex; justify-content:space-between; align-items:center">
-                    <div><b>${d.data().nome}</b><br><small>R$ ${d.data().preco} - ${d.data().cortes} cortes</small></div>
-                    <button onclick="window.delP('${d.id}')" style="background:none; border:none; color:var(--danger); font-weight:800; cursor:pointer">REMOVER</button>
-                </div>`;
+            const p = d.data();
+            planosLocal[d.id] = p;
+            sel.add(new Option(`${p.nome} · ${moeda(p.preco)}`, d.id));
+
+            const linha = el('div', 'row');
+            const info = el('div', 'info', p.nome);
+            info.append(el('small', '', `${moeda(p.preco)} · ${p.cortes} cortes`));
+            const remover = el('button', 'row-action', 'Remover');
+            remover.type = 'button';
+            remover.onclick = () => excluir("planos", d.id, "Deseja excluir este plano?");
+            linha.append(info, remover);
+            pList.append(linha);
         });
+        if (planosLocal[escolhido]) sel.value = escolhido;
+        alternar('lista-planos-gestao', 'vazio-planos', !snap.empty);
     });
 
     // 3. MONITORAR ATENDIMENTOS E DEVEDORES
     onSnapshot(query(collection(db, "atendimentos"), where("userId", "==", uid), orderBy("data", "desc")), snap => {
-        const listC = document.getElementById('lista-clientes-atendidos');
-        const listD = document.getElementById('lista-somente-devedores');
-        if(listC) listC.innerHTML = ""; 
-        if(listD) listD.innerHTML = "";
-        let temD = false;
+        const listC = $('lista-clientes-atendidos');
+        const listD = $('lista-somente-devedores');
+        listC.replaceChildren();
+        listD.replaceChildren();
+        let total = 0, doMes = 0;
 
         snap.forEach(d => {
             const c = d.data(); const id = d.id;
-            const card = `
-                <div class="gold-card">
-                    <div style="display:flex; justify-content:space-between; align-items:center">
-                        <div onclick="window.abrirAcao('${id}', '${c.nome}', ${c.saldo}, ${c.restante})" style="cursor:pointer">
-                            <b style="text-transform:uppercase">${c.nome}</b><br>
-                            <small style="color:var(--info)">${c.saldo} cortes restantes</small><br>
-                            ${c.restante > 0 ? `<span class="badge badge-pendente">FALTA R$ ${c.restante.toFixed(2)}</span>` : `<span class="badge badge-pago">PAGO</span>`}
-                        </div>
-                        <button onclick="window.delAtendimento('${id}')" style="background:none; border:none; color:var(--danger); font-size:0.6rem; font-weight:800; cursor:pointer">REMOVER</button>
-                    </div>
-                </div>`;
-            if(listC) listC.innerHTML += card;
-            if(c.restante > 0) { temD = true; if(listD) listD.innerHTML += card; }
+            const devendo = c.restante > 0;
+            const linha = () => {
+                const botao = el('button', 'row');
+                botao.type = 'button';
+                const info = el('span', 'info', c.nome);
+                info.append(el('small', '', `${c.servico ? c.servico + ' · ' : ''}${c.saldo} cortes restantes`));
+                botao.append(info, el('span', devendo ? 'value red' : 'value muted', devendo ? `Falta ${moeda(c.restante)}` : 'Pago'));
+                botao.onclick = () => abrirAcao(id, c.nome, c.saldo, c.restante);
+                return botao;
+            };
+            listC.append(linha());
+            if (devendo) { total += c.restante; listD.append(linha()); }
+            if (noMesAtual(c.data)) doMes++;
         });
-        const msg = document.getElementById('msg-limpo');
-        if(msg) msg.style.display = temD ? "none" : "block";
+
+        $('total-receber').innerText = moeda(total);
+        $('r-atendimentos').innerText = doMes;
+        alternar('lista-clientes-atendidos', 'vazio-clientes', !snap.empty);
+        alternar('lista-somente-devedores', 'msg-limpo', listD.childElementCount > 0);
     });
 
     // 4. MONITORAR HISTÓRICO E GRÁFICO (Performance)
     onSnapshot(query(collection(db, "historico_fechamentos"), where("userId", "==", uid), orderBy("data", "asc")), snap => {
-        const listaH = document.getElementById('lista-historico-detalhado');
-        const containerGrafico = document.getElementById('grafico-performance');
-        let maxValor = 0; let fechamentos = [];
-        snap.forEach(d => {
-            const h = d.data(); fechamentos.push(h);
-            if (h.totalDia > maxValor) maxValor = h.totalDia;
+        fechamentos = [];
+        snap.forEach(d => fechamentos.push(d.data()));
+
+        // Desenha as barras do gráfico (últimos 7 fechamentos)
+        const grafico = $('grafico-performance');
+        const recentes = fechamentos.slice(-7);
+        const maior = Math.max(0, ...recentes.map(h => h.totalDia));
+        grafico.classList.toggle('is-empty', recentes.length === 0);
+        grafico.replaceChildren();
+        if (!recentes.length) grafico.textContent = "Gráfico de faturamento por dia";
+        recentes.forEach(h => {
+            const coluna = el('div', 'bar');
+            coluna.title = moeda(h.totalDia);
+            const barra = el('i');
+            barra.style.height = `${maior > 0 ? (h.totalDia / maior) * 85 : 0}%`;
+            coluna.append(barra, el('span', '', paraData(h.data).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })));
+            grafico.append(coluna);
         });
 
-        // Desenha as barras do gráfico
-        if (containerGrafico) {
-            containerGrafico.innerHTML = '<div style="display: flex; align-items: flex-end; justify-content: space-around; height: 120px; padding: 10px 0;"></div>';
-            const barraContainer = containerGrafico.querySelector('div');
-            fechamentos.slice(-7).forEach(h => {
-                const altura = maxValor > 0 ? (h.totalDia / maxValor) * 100 : 0;
-                const dataF = h.data ? new Date(h.data.seconds * 1000).toLocaleDateString('pt-BR', {day:'2-digit', month:'2-digit'}) : '--';
-                barraContainer.innerHTML += `
-                    <div style="display: flex; flex-direction: column; align-items: center; flex: 1;">
-                        <div style="background: var(--accent); width: 15px; height: ${altura}px; border-radius: 3px 3px 0 0; min-height: 2px;"></div>
-                        <span style="font-size: 0.6rem; color: var(--subtext); margin-top: 5px;">${dataF}</span>
-                    </div>`;
-            });
-        }
-
         // Preenche a lista de fechamentos passados
-        if (listaH) {
-            listaH.innerHTML = "";
-            [...fechamentos].reverse().forEach(h => {
-                const dataF = h.data ? new Date(h.data.seconds * 1000).toLocaleDateString('pt-BR') : '---';
-                listaH.innerHTML += `
-                    <div class="gold-card" style="margin-bottom:10px; border-left: 4px solid var(--accent)">
-                        <div style="display:flex; justify-content:space-between">
-                            <b>${dataF}</b><b style="color:var(--accent)">R$ ${h.totalDia.toFixed(2)}</b>
-                        </div>
-                    </div>`;
-            });
-        }
+        const lista = $('lista-historico-detalhado');
+        lista.replaceChildren();
+        [...fechamentos].reverse().forEach(h => {
+            const linha = el('div', 'row');
+            linha.append(el('span', '', paraData(h.data).toLocaleDateString('pt-BR')), el('span', 'value gold', moeda(h.totalDia)));
+            lista.append(linha);
+        });
+        alternar('lista-historico-detalhado', 'vazio-historico', fechamentos.length > 0);
+        atualizarFaturamento();
     });
 }
 
-// --- FUNÇÕES GLOBAIS (WINDOW) ---
-// Gerenciamento de Abas
-window.tab = (id, btn) => {
-    document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
-    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-    document.getElementById(id).classList.add('active');
-    btn.classList.add('active');
+// Fechamentos do mês + vendas do caixa ainda aberto
+function atualizarFaturamento() {
+    const fechado = fechamentos.filter(h => noMesAtual(h.data)).reduce((s, h) => s + h.totalDia, 0);
+    const aberto = vendasAbertas.filter(v => noMesAtual(v.data)).reduce((s, v) => s + v.valor, 0);
+    $('r-faturamento').innerText = moeda(fechado + aberto);
+}
+
+// --- NAVEGAÇÃO ---
+// Relatórios e Planos ficam dentro de "Mais"
+const tab = (id) => {
+    const menu = ['aba-relatorios', 'aba-planos'].includes(id) ? 'aba-mais' : id;
+    document.querySelectorAll('.section').forEach(s => s.classList.toggle('active', s.id === id));
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === menu));
+    document.querySelector('main').scrollTop = 0;
 };
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => tab(b.dataset.tab));
 
 // Logout
-window.btnLogout = () => { if(confirm("Deseja sair do sistema?")) signOut(auth); };
+$('btnSair').onclick = () => { if(confirm("Deseja sair do sistema?")) signOut(auth); };
 
 // Deletar Atendimento ou Plano
-window.delAtendimento = async (id) => { if(confirm("Deseja excluir este atendimento?")) await deleteDoc(doc(db, "atendimentos", id)); };
-window.delP = async (id) => { if(confirm("Deseja excluir este plano?")) await deleteDoc(doc(db, "planos", id)); };
+const excluir = async (colecao, id, pergunta) => {
+    if (!confirm(pergunta)) return false;
+    await deleteDoc(doc(db, colecao, id));
+    return true;
+};
 
-// Abrir Modal de Pagamento/Saldo
-window.abrirAcao = (id, nome, saldo, restante) => {
+// --- PAINEL DO CLIENTE (PAGAMENTO / SALDO) ---
+const fecharModal = () => $('modalAcao').classList.remove('open');
+
+const abrirAcao = (id, nome, saldo, restante) => {
     docAtivoId = id; saldoTemp = saldo; restanteTemp = restante;
-    document.getElementById('modalNome').innerText = nome.toUpperCase();
-    document.getElementById('modalSaldoNum').innerText = saldo;
-    document.getElementById('modalPgValor').value = restante;
-    document.getElementById('modalAcao').style.display = 'flex';
+    $('modalNome').innerText = nome;
+    $('modalSaldoNum').innerText = saldo;
+    $('modalPgValor').value = restante > 0 ? restante.toFixed(2).replace('.', ',') : "";
+    $('modalAcao').classList.add('open');
 };
 
 // Ajustar Saldo de Cortes dentro do Modal
-window.ajustarSaldo = (val) => {
+const ajustarSaldo = (val) => {
     saldoTemp = Math.max(0, saldoTemp + val);
-    document.getElementById('modalSaldoNum').innerText = saldoTemp;
+    $('modalSaldoNum').innerText = saldoTemp;
+};
+$('btnMenos').onclick = () => ajustarSaldo(-1);
+$('btnMais').onclick = () => ajustarSaldo(1);
+$('btnCancelar').onclick = fecharModal;
+$('btnRemover').onclick = async () => {
+    if (await excluir("atendimentos", docAtivoId, "Deseja excluir este atendimento?")) fecharModal();
 };
 
 // Salvar alterações do Modal (Pagamento + Redução de Saldo)
-window.confirmarAcao = async () => {
-    const vPg = parseFloat(document.getElementById('modalPgValor').value || 0);
-    const met = document.getElementById('modalPgMetodo').value;
+$('btnConfirmar').onclick = (e) => comBloqueio(e.currentTarget, async () => {
+    const vPg = lerValor($('modalPgValor').value || "0");
+    const met = $('modalPgMetodo').value;
+    if (isNaN(vPg)) return alert("Digite um valor válido.");
     if(vPg > 0) {
-        await addDoc(collection(db, "vendas_dia"), { 
-            valor: vPg, metodo: met, userId: auth.currentUser.uid, data: serverTimestamp() 
+        await addDoc(collection(db, "vendas_dia"), {
+            valor: vPg, metodo: met, userId: auth.currentUser.uid, data: serverTimestamp()
         });
         restanteTemp = Math.max(0, restanteTemp - vPg);
     }
     await updateDoc(doc(db, "atendimentos", docAtivoId), { saldo: saldoTemp, restante: restanteTemp });
-    document.getElementById('modalAcao').style.display = 'none';
-};
+    fecharModal();
+});
 
 // --- INTERAÇÕES COM ELEMENTOS DA PÁGINA ---
 
 // 1. LANÇAR NOVO ATENDIMENTO
-document.getElementById('btnSalvarCorte').onclick = async () => {
-    const nome = document.getElementById('c-nome').value;
-    const pId = document.getElementById('c-plano').value;
-    if(!nome || !pId) return alert("Preencha o nome e selecione um plano!");
-    const p = planosLocal[pId];
-    await addDoc(collection(db, "atendimentos"), {
-        nome, servico: p.nome, valorTotal: p.preco, restante: p.preco, saldo: p.cortes,
-        userId: auth.currentUser.uid, data: serverTimestamp()
+$('btnSalvarCorte').onclick = (e) => comBloqueio(e.currentTarget, async () => {
+    const nome = $('c-nome').value.trim();
+    const p = planosLocal[$('c-plano').value];
+    const pagamento = $('c-pagamento').value;
+    if(!nome || !p || !pagamento) return alert("Preencha o cliente, o serviço e o pagamento!");
+
+    const userId = auth.currentUser.uid;
+    const pago = pagamento !== "depois";
+    const lote = writeBatch(db); // Grava o atendimento e a venda juntos
+    lote.set(doc(collection(db, "atendimentos")), {
+        nome, servico: p.nome, valorTotal: p.preco, restante: pago ? 0 : p.preco, saldo: p.cortes,
+        userId, data: serverTimestamp()
     });
-    document.getElementById('c-nome').value = "";
-};
+    if (pago && p.preco > 0) {
+        lote.set(doc(collection(db, "vendas_dia")), {
+            valor: p.preco, metodo: pagamento, userId, data: serverTimestamp()
+        });
+    }
+    await lote.commit();
+    $('c-nome').value = ""; $('c-plano').value = ""; $('c-pagamento').value = "";
+});
 
 // 2. CRIAR NOVO PLANO
-document.getElementById('btnNovoPlano').onclick = async () => {
-    const nome = document.getElementById('p-nome').value;
-    const preco = parseFloat(document.getElementById('p-preco').value);
-    const cortes = parseInt(document.getElementById('p-cortes').value);
-    if(!nome || isNaN(preco)) return alert("Preencha os dados do plano corretamente!");
+$('btnNovoPlano').onclick = (e) => comBloqueio(e.currentTarget, async () => {
+    const nome = $('p-nome').value.trim();
+    const preco = lerValor($('p-preco').value);
+    const cortes = parseInt($('p-cortes').value, 10);
+    if(!nome || isNaN(preco) || isNaN(cortes)) return alert("Preencha os dados do plano corretamente!");
     await addDoc(collection(db, "planos"), { nome, preco, cortes, userId: auth.currentUser.uid });
-    document.getElementById('p-nome').value = ""; document.getElementById('p-preco').value = ""; document.getElementById('p-cortes').value = "";
-};
+    $('p-nome').value = ""; $('p-preco').value = ""; $('p-cortes').value = "";
+});
 
 // 3. ENCERRAR CAIXA (SALVAR NO HISTÓRICO)
 document.getElementById('btnFecharCaixa').onclick = async () => {
@@ -262,6 +339,7 @@ document.getElementById('btnBackup').onclick = async () => {
 };
 
 // 5. SISTEMA DE IMPORTAÇÃO (SUBIR JSON)
+$('btnRestaurar').onclick = () => $('fileInput').click();
 document.getElementById('fileInput').onchange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -294,7 +372,8 @@ document.getElementById('btnInstall').onclick = async () => {
     if (deferredPrompt) {
         deferredPrompt.prompt();
         deferredPrompt = null;
-        document.getElementById('installContainer').style.display = 'none';
+    } else {
+        alert("Abra o menu do navegador e escolha \"Adicionar à tela inicial\". No iPhone, use o botão Compartilhar do Safari.");
     }
 };
 
