@@ -1,63 +1,43 @@
 <!DOCTYPE html>
-<html lang="pt-br">
+<html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>BarberCash - Login Elite</title>
-    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>BarberCash - Entrar</title>
+
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#050507">
-    
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="apple-touch-icon" href="icon.png">
-    <link rel="icon" type="image/png" sizes="192x192" href="icon.png">
-    <link rel="icon" type="image/png" sizes="512x512" href="icon.png">
+    <link rel="icon" type="image/png" href="icon.png">
 
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="css/index.css">
 </head>
 <body>
+    <main class="app">
+        <form class="login" id="loginForm" novalidate>
+            <h1>BarberCash</h1>
+            <p class="subtitle">Entre para abrir o caixa.</p>
 
-    <div class="login-container">
-        <header>
-            <h1 style="background: linear-gradient(135deg, #B8860B 0%, #F9E274 50%, #D4AF37 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; text-transform: uppercase; font-weight: 900; letter-spacing: 4px;">
-                BarberCash
-            </h1>
-            <p style="color: #94a3b8; font-size: 0.7rem; letter-spacing: 2px; text-transform: uppercase;">
-                Business Management Elite
-            </p>
-        </header>
-
-        <div class="input-group">
-            <label style="color: #D4AF37; font-size: 0.65rem; font-weight: 900; letter-spacing: 1px;">
-                ACESSO DO OPERADOR
+            <label class="field">E-mail
+                <input type="email" id="email" placeholder="seu@email.com" autocomplete="username">
             </label>
-            <input type="email" id="email" class="neon-input" placeholder="seu@email.com">
-        </div>
-
-        <div class="input-group">
-            <label style="color: #D4AF37; font-size: 0.65rem; font-weight: 900; letter-spacing: 1px;">
-                CHAVE DE SEGURANÇA
+            <label class="field">Senha
+                <input type="password" id="password" placeholder="Sua senha" autocomplete="current-password">
             </label>
-            <input type="password" id="password" class="neon-input" placeholder="••••••••">
-        </div>
 
-        <button class="btn-gold-premium" id="btnLogin">INICIAR SISTEMA</button>
-        
-        <button class="btn-reset" id="btnReset" style="background:none; border:none; color:#64748b; font-size:0.7rem; margin-top:15px; cursor:pointer;">
-            Esqueci minha senha
-        </button>
-
-        <div id="message" style="margin-top: 15px; font-size: 0.8rem;"></div>
-    </div>
+            <button type="submit" class="btn btn-gold" id="btnLogin">Entrar</button>
+            <button type="button" class="btn-link" id="btnReset">Esqueci minha senha</button>
+            <div id="message" role="status"></div>
+        </form>
+    </main>
 
     <script type="module" src="js/index.js"></script>
-    
     <script>
         if ('serviceWorker' in navigator) {
             navigator.serviceWorker.register('sw.js')
-                .then(() => console.log("Service Worker Ativo"))
                 .catch(err => console.log("Erro SW:", err));
         }
     </script>
