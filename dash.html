@@ -2,11 +2,11 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>BarberCash</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+    <title>Vitinho da Navalha</title>
 
     <link rel="manifest" href="manifest.json">
-    <meta name="theme-color" content="#050507">
+    <meta name="theme-color" content="#070B16">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="apple-touch-icon" href="icon.png">
@@ -18,9 +18,10 @@
 <body>
 <div class="app">
     <header>
-        <b class="brand">BarberCash</b>
+        <b class="brand">Vitinho <span>da Navalha</span></b>
         <span id="user-display">…</span>
     </header>
+    <div class="pole" aria-hidden="true"></div>
 
     <main>
         <section id="aba-financas" class="section active">
@@ -33,24 +34,39 @@
                 <div class="row"><span>Crédito</span><span class="value" id="f-credito">R$ 0,00</span></div>
             </div>
             <div class="spacer"></div>
-            <button type="button" class="btn btn-gold" data-tab="aba-corte">Novo atendimento</button>
+            <button type="button" class="btn btn-primary" data-tab="aba-corte">Novo atendimento</button>
             <button type="button" class="btn btn-danger" id="btnFecharCaixa">Encerrar caixa</button>
         </section>
 
         <section id="aba-corte" class="section">
             <h1>Novo atendimento</h1>
             <label class="field">Cliente
-                <input type="text" id="c-nome" placeholder="Nome do cliente" autocomplete="off">
+                <input type="text" id="c-nome" placeholder="Nome do cliente" autocomplete="off" autocapitalize="words" maxlength="60" list="nomes-clientes">
             </label>
+            <datalist id="nomes-clientes"></datalist>
+            <p class="alert" id="c-aviso" hidden></p>
             <label class="field">Serviço
                 <select id="c-plano" required><option value="">Escolha o serviço</option></select>
             </label>
-            <label class="field">Pagamento
-                <select id="c-pagamento" required><option value="">Pix, dinheiro, débito ou crédito</option><option value="Pix">Pix</option><option value="Dinheiro">Dinheiro</option><option value="Débito">Débito</option><option value="Crédito">Crédito</option><option value="depois">Pagar depois (fica pendente)</option></select>
+            <div class="card list"><div class="row"><span>Valor do serviço</span><span class="value" id="c-valor">R$ 0,00</span></div></div>
+            <div class="field">Pagamento
+                <div class="segment" id="c-situacao" role="group" aria-label="Situação do pagamento">
+                    <button type="button" data-situacao="pago" aria-pressed="false">Pago</button>
+                    <button type="button" data-situacao="parte" aria-pressed="false">Pagou parte</button>
+                    <button type="button" data-situacao="depois" aria-pressed="false">Falta pagar</button>
+                </div>
+            </div>
+            <label class="field" id="campo-recebido" hidden>Valor recebido (R$)
+                <input type="text" inputmode="decimal" id="c-recebido" placeholder="0,00">
             </label>
-            <button type="button" class="btn btn-gold" id="btnSalvarCorte">Lançar atendimento</button>
-            <h2>Últimos clientes</h2>
-            <div class="empty" id="vazio-clientes"><b>Nenhum atendimento ainda</b><span>Os lançamentos de hoje aparecem aqui.</span></div>
+            <label class="field" id="campo-metodo" hidden>Forma de pagamento
+                <select id="c-pagamento" required><option value="">Pix, dinheiro, débito ou crédito</option><option value="Pix">Pix</option><option value="Dinheiro">Dinheiro</option><option value="Débito">Débito</option><option value="Crédito">Crédito</option></select>
+            </label>
+            <p class="status" id="c-status" hidden></p>
+            <button type="button" class="btn btn-primary" id="btnSalvarCorte">Lançar atendimento</button>
+            <h2>Clientes</h2>
+            <input type="search" id="c-busca" placeholder="Buscar cliente" aria-label="Buscar cliente" hidden>
+            <div class="empty" id="vazio-clientes"><b>Nenhum atendimento ainda</b><span>Os lançamentos aparecem aqui.</span></div>
             <div class="card list" id="lista-clientes-atendidos" hidden></div>
         </section>
 
@@ -106,7 +122,7 @@
             <label class="field">Quantidade de cortes
                 <input type="number" inputmode="numeric" min="1" id="p-cortes" placeholder="4">
             </label>
-            <button type="button" class="btn btn-gold" id="btnNovoPlano">Criar plano</button>
+            <button type="button" class="btn btn-primary" id="btnNovoPlano">Criar plano</button>
             <h2>Planos criados</h2>
             <div class="empty" id="vazio-planos"><b>Nenhum plano</b><span>Crie um pacote para vender aos clientes.</span></div>
             <div class="card list" id="lista-planos-gestao" hidden></div>
@@ -121,6 +137,8 @@
     </nav>
 </div>
 
+<div id="aviso" role="status"></div>
+
 <div id="modalAcao" class="modal" role="dialog" aria-modal="true" aria-labelledby="modalNome">
     <div class="sheet">
         <h2 id="modalNome">Cliente</h2>
@@ -134,13 +152,17 @@
                 </div>
             </div>
         </div>
-        <label class="field">Valor recebido (R$)
-            <input type="text" inputmode="decimal" id="modalPgValor" placeholder="0,00">
-        </label>
-        <label class="field">Forma de pagamento
-            <select id="modalPgMetodo"><option value="Pix">Pix</option><option value="Dinheiro">Dinheiro</option><option value="Débito">Débito</option><option value="Crédito">Crédito</option></select>
-        </label>
-        <button type="button" class="btn btn-gold" id="btnConfirmar">Confirmar registro</button>
+        <p class="status" id="modalStatus"></p>
+        <div id="modalPagamento">
+            <label class="field">Valor recebido agora (R$)
+                <input type="text" inputmode="decimal" id="modalPgValor" placeholder="0,00">
+            </label>
+            <button type="button" class="btn-link" id="btnQuitar">Preencher com o valor total que falta</button>
+            <label class="field">Forma de pagamento
+                <select id="modalPgMetodo" required><option value="">Escolha a forma</option><option value="Pix">Pix</option><option value="Dinheiro">Dinheiro</option><option value="Débito">Débito</option><option value="Crédito">Crédito</option></select>
+            </label>
+        </div>
+        <button type="button" class="btn btn-primary" id="btnConfirmar">Confirmar registro</button>
         <button type="button" class="btn btn-danger" id="btnRemover">Remover atendimento</button>
         <button type="button" class="btn-link" id="btnCancelar">Cancelar</button>
     </div>

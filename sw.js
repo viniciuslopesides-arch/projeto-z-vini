@@ -1,4 +1,4 @@
-const CACHE_NAME = 'barber-cash-v2';
+const CACHE_NAME = 'vitinho-navalha-v3';
 const assets = [
   './',
   './index.html',
@@ -30,11 +30,15 @@ self.addEventListener('activate', e => {
   );
 });
 
-// Resposta com arquivos do Cache
+// Busca a versão nova na internet; sem conexão, usa o cache
 self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith(
-    caches.match(e.request).then(res => {
-      return res || fetch(e.request);
-    })
+    fetch(e.request)
+      .then(res => {
+        if (res.ok) { const copia = res.clone(); caches.open(CACHE_NAME).then(c => c.put(e.request, copia)); }
+        return res;
+      })
+      .catch(() => caches.match(e.request, { ignoreSearch: true }))
   );
 });

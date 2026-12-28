@@ -2,11 +2,11 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>BarberCash - Entrar</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+    <title>Vitinho da Navalha</title>
 
     <link rel="manifest" href="manifest.json">
-    <meta name="theme-color" content="#050507">
+    <meta name="theme-color" content="#070B16">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="apple-touch-icon" href="icon.png">
@@ -18,7 +18,8 @@
 <body>
     <main class="app">
         <form class="login" id="loginForm" novalidate>
-            <h1>BarberCash</h1>
+            <div class="pole" aria-hidden="true"></div>
+            <h1>Vitinho <span>da Navalha</span></h1>
             <p class="subtitle">Entre para abrir o caixa.</p>
 
             <label class="field">E-mail
@@ -28,7 +29,7 @@
                 <input type="password" id="password" placeholder="Sua senha" autocomplete="current-password">
             </label>
 
-            <button type="submit" class="btn btn-gold" id="btnLogin">Entrar</button>
+            <button type="submit" class="btn btn-primary" id="btnLogin">Entrar</button>
             <button type="button" class="btn-link" id="btnReset">Esqueci minha senha</button>
             <div id="message" role="status"></div>
         </form>
