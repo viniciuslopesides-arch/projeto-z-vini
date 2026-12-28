@@ -1,14 +1,17 @@
 :root {
-    --bg: #050507;
-    --card: #0E0D11;
-    --field: #000000;
-    --border: #26242B;
-    --dashed: #3A3741;
-    --accent: #D4AF37;
+    --bg: #070B16;
+    --card: #0E1528;
+    --field: #050914;
+    --border: #222D4A;
+    --dashed: #34436A;
+    --accent: #2563EB;
+    --accent-text: #6EA0FF;
+    --red: #E63946;
     --text: #FFFFFF;
-    --subtext: #94A3B8;
+    --subtext: #9AA8C4;
     --danger: #FF6B6B;
-    --danger-border: #7A2E33;
+    --danger-border: #8A2B35;
+    --ok: #4ADE80;
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -25,8 +28,8 @@ body {
     flex-direction: column;
     width: 100%;
     max-width: 430px;
-    height: 100vh;
-    height: 100dvh;
+    position: fixed;
+    inset: 0;
     margin: 0 auto;
 }
 
@@ -40,10 +43,10 @@ input, select {
     border: 1px solid var(--border);
     background: var(--field);
     color: var(--text);
-    font: 400 15px 'Inter', sans-serif;
+    font: 400 16px 'Inter', sans-serif; /* menos de 16px faz o iPhone dar zoom */
 }
 
-input:focus, select:focus { outline: none; border-color: var(--accent); }
+input:focus, select:focus { outline: none; border-color: var(--accent-text); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .btn {
@@ -56,7 +59,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     cursor: pointer;
 }
 
-.btn-gold { background: var(--accent); color: var(--bg); }
+.btn-primary { background: var(--accent); color: var(--text); }
 .btn-danger { background: transparent; color: var(--danger); border: 1px solid var(--danger-border); }
 .btn-link { width: 100%; height: 44px; background: none; border: 0; color: var(--subtext); font: 400 14px 'Inter', sans-serif; cursor: pointer; }
 .btn:disabled { opacity: 0.6; cursor: default; }
@@ -71,8 +74,9 @@ header {
     padding-top: calc(16px + env(safe-area-inset-top));
     border-bottom: 1px solid var(--border);
 }
-.brand { color: var(--accent); font-weight: 700; letter-spacing: 1px; }
-#user-display { font-size: 13px; color: var(--subtext); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brand { flex: none; font-weight: 700; letter-spacing: 0.3px; }
+.brand span { color: var(--red); }
+#user-display { min-width: 0; font-size: 13px; color: var(--subtext); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 main { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
 
@@ -88,7 +92,7 @@ h2 { margin-top: 8px; font-size: 15px; font-weight: 600; color: var(--subtext); 
 
 .total { padding: 20px; }
 .total span { display: block; color: var(--subtext); font-size: 13px; }
-.total b { display: block; font-size: 36px; font-weight: 700; color: var(--accent); }
+.total b { display: block; font-size: 36px; font-weight: 700; color: var(--accent-text); }
 
 /* Listas em linhas */
 .list { padding: 0 16px; }
@@ -108,7 +112,7 @@ h2 { margin-top: 8px; font-size: 15px; font-weight: 600; color: var(--subtext); 
 }
 button.row { cursor: pointer; }
 .row .value { font-weight: 600; white-space: nowrap; }
-.row .gold { color: var(--accent); }
+.row .gold { color: var(--accent-text); }
 .row .muted { color: var(--subtext); }
 .row .red { color: var(--danger); }
 .row .info { min-width: 0; padding: 8px 0; overflow-wrap: anywhere; }
@@ -140,7 +144,7 @@ nav {
     background: var(--card);
 }
 .nav-btn { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: none; border: 0; color: var(--subtext); font: 500 11px 'Inter', sans-serif; cursor: pointer; }
-.nav-btn.active { color: var(--accent); }
+.nav-btn.active { color: var(--accent-text); box-shadow: inset 0 3px 0 var(--red); }
 
 /* Painel do cliente */
 .modal { position: fixed; inset: 0; display: none; justify-content: center; align-items: flex-end; background: rgba(0, 0, 0, 0.75); z-index: 200; }
@@ -150,3 +154,42 @@ nav {
 .stepper { display: flex; align-items: center; gap: 16px; }
 .stepper button { width: 44px; height: 44px; border-radius: 10px; border: 1px solid var(--border); background: var(--field); color: var(--text); font-size: 20px; cursor: pointer; }
 .stepper b { min-width: 32px; text-align: center; font-size: 18px; }
+
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.pole { height: 5px; flex: none; background: repeating-linear-gradient(135deg, var(--red) 0 10px, #fff 10px 20px, var(--accent) 20px 30px, #fff 30px 40px); }
+
+.total b { font-size: clamp(30px, 10vw, 40px); overflow-wrap: anywhere; }
+input[type="search"] { -webkit-appearance: none; appearance: none; }
+
+/* Caixa: a lista cresce em telas altas, sem deixar um buraco no meio */
+#aba-financas > .list { flex: 1 1 auto; max-height: 340px; display: flex; flex-direction: column; }
+#aba-financas > .list .row { flex: 1 0 auto; }
+
+/* Cadastro do cliente */
+.segment { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.segment button { min-height: 48px; padding: 0 4px; border-radius: 10px; border: 1px solid var(--border); background: var(--field); color: var(--subtext); font: 600 13px 'Inter', sans-serif; cursor: pointer; }
+.segment button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--text); }
+.segment button[data-situacao="depois"][aria-pressed="true"] { border-color: var(--red); background: #B4232F; }
+.status { padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); font-weight: 600; }
+.status.deve { color: var(--danger); border-color: var(--danger-border); }
+.status.pago { color: var(--ok); }
+.alert { font-size: 13px; color: var(--danger); }
+#modalPagamento { display: flex; flex-direction: column; gap: 8px; }
+.sheet > * { flex: none; }
+.row .paid { color: var(--ok); }
+
+/* Teclado aberto ou celular deitado: sobra mais espaço para o formulário */
+.app.teclado nav { display: none; }
+@media (max-height: 500px) {
+    header { padding-top: calc(8px + env(safe-area-inset-top)); padding-bottom: 8px; }
+    nav { height: 52px; }
+    .nav-btn svg { display: none; }
+}
+@media (max-width: 340px) {
+    .section { padding: 16px 12px; }
+    #user-display { display: none; }
+}
+
+#aviso { position: fixed; left: 16px; right: 16px; top: calc(64px + env(safe-area-inset-top)); max-width: 398px; margin: 0 auto; padding: 12px 14px; border-radius: 10px; background: var(--accent); color: var(--text); font-size: 14px; font-weight: 600; text-align: center; overflow-wrap: anywhere; pointer-events: none; opacity: 0; transition: opacity 0.2s; z-index: 150; }
+#aviso.visivel { opacity: 1; }

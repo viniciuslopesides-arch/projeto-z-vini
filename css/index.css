@@ -1,14 +1,17 @@
 :root {
-    --bg: #050507;
-    --card: #0E0D11;
-    --field: #000000;
-    --border: #26242B;
-    --dashed: #3A3741;
-    --accent: #D4AF37;
+    --bg: #070B16;
+    --card: #0E1528;
+    --field: #050914;
+    --border: #222D4A;
+    --dashed: #34436A;
+    --accent: #2563EB;
+    --accent-text: #6EA0FF;
+    --red: #E63946;
     --text: #FFFFFF;
-    --subtext: #94A3B8;
+    --subtext: #9AA8C4;
     --danger: #FF6B6B;
-    --danger-border: #7A2E33;
+    --danger-border: #8A2B35;
+    --ok: #4ADE80;
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -25,8 +28,8 @@ body {
     flex-direction: column;
     width: 100%;
     max-width: 430px;
-    height: 100vh;
-    height: 100dvh;
+    position: fixed;
+    inset: 0;
     margin: 0 auto;
 }
 
@@ -40,10 +43,12 @@ input, select {
     border: 1px solid var(--border);
     background: var(--field);
     color: var(--text);
-    font: 400 15px 'Inter', sans-serif;
+    font: 400 16px 'Inter', sans-serif; /* menos de 16px faz o iPhone dar zoom */
 }
 
-input:focus, select:focus { outline: none; border-color: var(--accent); }
+input:focus, select:focus { outline: none; border-color: var(--text); }
+.login h1 span { color: var(--red); }
+.login .pole { width: 72px; border-radius: 3px; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .btn {
@@ -56,18 +61,22 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     cursor: pointer;
 }
 
-.btn-gold { background: var(--accent); color: var(--bg); }
+.btn-primary { background: var(--accent); color: var(--text); }
 .btn-danger { background: transparent; color: var(--danger); border: 1px solid var(--danger-border); }
 .btn-link { width: 100%; height: 44px; background: none; border: 0; color: var(--subtext); font: 400 14px 'Inter', sans-serif; cursor: pointer; }
 .btn:disabled { opacity: 0.6; cursor: default; }
 
-.app { padding: 20px; overflow-y: auto; }
+.app { padding: 20px; padding-top: calc(20px + env(safe-area-inset-top)); overflow-y: auto; }
 
 .login { margin: auto 0; display: flex; flex-direction: column; gap: 16px; }
-.login h1 { font-size: 28px; font-weight: 700; color: var(--accent); }
+.login h1 { font-size: 28px; font-weight: 700; color: var(--accent-text); }
 .subtitle { margin-bottom: 12px; color: var(--subtext); }
 
 #message { font-size: 13px; text-align: center; color: var(--subtext); }
 #message.error { color: var(--danger); }
-#message.ok { color: var(--accent); }
+#message.ok { color: var(--accent-text); }
 #message:empty { display: none; }
+
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.pole { height: 5px; flex: none; background: repeating-linear-gradient(135deg, var(--red) 0 10px, #fff 10px 20px, var(--accent) 20px 30px, #fff 30px 40px); }
