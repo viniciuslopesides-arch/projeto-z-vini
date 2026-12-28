@@ -29,6 +29,7 @@ let clientes = [];         // Atendimentos carregados (busca e avisos)
 let situacao = "";         // pago | parte | depois
 let lancadoEm = 0;         // Hora do último lançamento
 let avisoTimer;
+const carregados = new Set(); // Quais coleções já chegaram do Firebase
 
 // --- UTILITÁRIOS ---
 const $ = (id) => document.getElementById(id);
@@ -91,12 +92,35 @@ window.addEventListener('beforeinstallprompt', (e) => {
 onAuthStateChanged(auth, user => {
     if(user) { 
         const display = document.getElementById('user-display');
-        if(display) display.innerText = user.email.split('@')[0];
+        if(display) { display.innerText = user.email.split('@')[0]; display.classList.remove('sk'); }
         core(); // Inicia o monitoramento de dados
     } else { 
         window.location.href = "index.html"; // Expulsa se não estiver logado
     }
 });
+
+// --- SKELETON LOADING ---
+const tirarSkeleton = (...ids) => ids.forEach(id => $(id).classList.remove('sk'));
+const chegou = (nome) => {
+    carregados.add(nome);
+    if (carregados.has('vendas') && carregados.has('historico')) tirarSkeleton('r-faturamento');
+};
+// Se a leitura falhar, o esqueleto não pode ficar girando para sempre
+const falhou = (erro) => {
+    console.error(erro);
+    document.querySelectorAll('.sk').forEach(n => { n.classList.remove('sk'); n.textContent = "—"; });
+    document.querySelectorAll('[aria-busy]').forEach(n => { n.removeAttribute('aria-busy'); n.replaceChildren(el('div', 'row', 'Não foi possível carregar. Reabra o app.')); });
+    avisar("Não foi possível carregar os dados.");
+};
+const pronto = (id) => $(id).removeAttribute('aria-busy');
+
+// --- DATAS DOS CORTES ---
+const dataCurta = (d) => paraData(d).toLocaleDateString('pt-BR');
+const hojeISO = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const cortesEmOrdem = (c) => [...(c.cortes || [])].sort((a, b) => b.data.seconds - a.data.seconds);
 
 // --- MOTOR PRINCIPAL (DADOS EM TEMPO REAL) ---
 function core() {
@@ -118,8 +142,10 @@ function core() {
         $('f-dinheiro').innerText = moeda(cx.Dinheiro);
         $('f-debito').innerText = moeda(cx.Débito);
         $('f-credito').innerText = moeda(cx.Crédito);
+        tirarSkeleton('f-total', 'f-pix', 'f-dinheiro', 'f-debito', 'f-credito');
+        chegou('vendas');
         atualizarFaturamento();
-    });
+    }, falhou);
 
     // 2. MONITORAR LISTA DE PLANOS
     onSnapshot(query(collection(db, "planos"), where("userId", "==", uid)), snap => {
@@ -145,15 +171,19 @@ function core() {
         });
         if (planosLocal[escolhido]) sel.value = escolhido;
         atualizarPagamento();
+        pronto('lista-planos-gestao');
         alternar('lista-planos-gestao', 'vazio-planos', !snap.empty);
-    });
+    }, falhou);
 
     // 3. MONITORAR ATENDIMENTOS E DEVEDORES
     onSnapshot(query(collection(db, "atendimentos"), where("userId", "==", uid), orderBy("data", "desc")), snap => {
         clientes = [];
         snap.forEach(d => clientes.push({ ...d.data(), id: d.id }));
+        tirarSkeleton('total-receber', 'r-atendimentos');
+        ['lista-clientes-atendidos', 'lista-somente-devedores'].forEach(pronto);
         desenharClientes();
-    });
+        desenharCortes();
+    }, falhou);
 
     // 4. MONITORAR HISTÓRICO E GRÁFICO (Performance)
     onSnapshot(query(collection(db, "historico_fechamentos"), where("userId", "==", uid), orderBy("data", "asc")), snap => {
@@ -184,9 +214,11 @@ function core() {
             linha.append(el('span', '', paraData(h.data).toLocaleDateString('pt-BR')), el('span', 'value gold', moeda(h.totalDia)));
             lista.append(linha);
         });
+        pronto('lista-historico-detalhado');
         alternar('lista-historico-detalhado', 'vazio-historico', fechamentos.length > 0);
+        chegou('historico');
         atualizarFaturamento();
-    });
+    }, falhou);
 }
 
 // Fechamentos do mês + vendas do caixa ainda aberto
@@ -203,6 +235,8 @@ function linhaCliente(c) {
     botao.type = 'button';
     const info = el('span', 'info', c.nome);
     info.append(el('small', '', `${c.servico ? c.servico + ' · ' : ''}${c.saldo || 0} cortes restantes`));
+    const ultimo = cortesEmOrdem(c)[0];
+    if (ultimo) info.append(el('small', '', `Último corte: ${dataCurta(ultimo.data)}`));
     const [classe, texto] = restante > 0 ? ['red', `Falta pagar ${moeda(restante)}`]
         : c.valorTotal > 0 ? ['paid', `Pago ${moeda(c.valorTotal)}`]
         : ['muted', 'Sem valor'];
@@ -297,13 +331,60 @@ const abrirAcao = (id) => {
     $('modalPagamento').hidden = !(restanteTemp > 0);
     $('modalPgValor').value = "";
     $('modalPgMetodo').value = "";
+    $('modalCorteData').value = $('modalCorteData').max = hojeISO();
     $('modalAcao').classList.add('open');
+    desenharCortes();
 };
+
+// Histórico de cortes do cliente aberto
+function desenharCortes() {
+    const c = clientes.find(x => x.id === docAtivoId);
+    if (!c || !$('modalAcao').classList.contains('open')) return;
+    const linhas = cortesEmOrdem(c).map(corte => {
+        const linha = el('div', 'row');
+        const apagar = el('button', 'row-action', 'Apagar');
+        apagar.type = 'button';
+        apagar.onclick = () => apagarCorte(corte);
+        linha.append(el('span', '', dataCurta(corte.data)), apagar);
+        return linha;
+    });
+    $('modalCortes').replaceChildren(...(linhas.length ? linhas : [el('div', 'row', 'Nenhum corte registrado')]));
+    $('btnCorte').disabled = !(saldoTemp > 0);
+}
+
+// Grava a data do corte no Firebase e desconta 1 do saldo (salva na hora)
+$('btnCorte').onclick = () => {
+    const c = clientes.find(x => x.id === docAtivoId);
+    const dia = $('modalCorteData').value;
+    if (!c || !(saldoTemp > 0)) return alert("Este cliente não tem cortes no saldo.");
+    if (!dia || dia > hojeISO()) return alert("Escolha uma data até hoje.");
+    // Corte de hoje guarda a hora atual; corte de outro dia guarda meio-dia
+    const quando = dia === hojeISO() ? new Date() : new Date(`${dia}T12:00:00`);
+    const texto = quando.toLocaleDateString('pt-BR');
+    const repetido = (c.cortes || []).some(x => dataCurta(x.data) === texto);
+    if (repetido && !confirm(`Já existe um corte em ${texto}. Registrar outro?`)) return;
+
+    saldoTemp -= 1;
+    $('modalSaldoNum').innerText = saldoTemp;
+    const cortes = [...(c.cortes || []), { data: Timestamp.fromDate(quando) }];
+    avisar(`${c.nome}: corte de ${texto} salvo`);
+    gravar(updateDoc(doc(db, "atendimentos", c.id), { cortes, saldo: saldoTemp }));
+};
+
+// Apagar um corte lançado por engano devolve 1 ao saldo
+function apagarCorte(corte) {
+    const c = clientes.find(x => x.id === docAtivoId);
+    if (!c || !confirm(`Apagar o corte de ${dataCurta(corte.data)} e devolver 1 ao saldo?`)) return;
+    saldoTemp += 1;
+    $('modalSaldoNum').innerText = saldoTemp;
+    gravar(updateDoc(doc(db, "atendimentos", c.id), { cortes: c.cortes.filter(x => x !== corte), saldo: saldoTemp }));
+}
 
 // Ajustar Saldo de Cortes dentro do Modal
 const ajustarSaldo = (val) => {
     saldoTemp = Math.max(0, saldoTemp + val);
     $('modalSaldoNum').innerText = saldoTemp;
+    $('btnCorte').disabled = !(saldoTemp > 0);
 };
 $('btnMenos').onclick = () => ajustarSaldo(-1);
 $('btnMais').onclick = () => ajustarSaldo(1);
@@ -363,11 +444,13 @@ $('btnSalvarCorte').onclick = () => {
     }
     if (recebido > 0 && !metodo) return alert("Escolha a forma de pagamento.");
 
+    const fezCorte = $('c-corte-hoje').checked && p.cortes > 0;
     const userId = auth.currentUser.uid;
     const atendimento = doc(collection(db, "atendimentos"));
     const lote = writeBatch(db); // Grava o atendimento e a venda juntos
     lote.set(atendimento, {
-        nome, servico: p.nome, valorTotal: preco, restante: centavos(preco - recebido), saldo: p.cortes || 0,
+        nome, servico: p.nome, valorTotal: preco, restante: centavos(preco - recebido), saldo: (p.cortes || 0) - (fezCorte ? 1 : 0),
+        cortes: fezCorte ? [{ data: Timestamp.fromDate(new Date()) }] : [],
         userId, data: serverTimestamp()
     });
     if (recebido > 0) {
@@ -377,6 +460,7 @@ $('btnSalvarCorte').onclick = () => {
     }
     // Limpa antes de gravar: um segundo toque não encontra nada para repetir
     $('c-nome').value = $('c-plano').value = $('c-pagamento').value = $('c-recebido').value = "";
+    $('c-corte-hoje').checked = true;
     situacao = "";
     atualizarPagamento();
     avisarDivida();
@@ -461,6 +545,7 @@ document.getElementById('fileInput').onchange = (e) => {
                 for (const { _id, ...item } of lista) {
                     item.userId = uid; // Vincula ao usuário atual
                     if (item.data && item.data.seconds !== undefined) item.data = new Timestamp(item.data.seconds, item.data.nanoseconds || 0);
+                    if (item.cortes && Array.isArray(item.cortes)) item.cortes = item.cortes.map(x => ({ data: new Timestamp(x.data.seconds, x.data.nanoseconds || 0) }));
                     if (item.atendimentoId) item.atendimentoId = novosIds[item.atendimentoId] || item.atendimentoId;
                     const novo = await addDoc(collection(db, col), item);
                     if (_id) novosIds[_id] = novo.id;
