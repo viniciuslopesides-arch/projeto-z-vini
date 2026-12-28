@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
-import { getFirestore, collection, addDoc, onSnapshot, query, where, orderBy, doc, deleteDoc, getDocs, updateDoc, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { getFirestore, collection, addDoc, onSnapshot, query, where, orderBy, doc, deleteDoc, getDocs, updateDoc, serverTimestamp, writeBatch, Timestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
 // --- CONFIGURAÇÃO DO FIREBASE ---
 const firebaseConfig = {
@@ -25,16 +25,30 @@ let restanteTemp = 0;      // Controle temporário de valor pendente
 let deferredPrompt;        // Armazena o evento de instalação do PWA
 let vendasAbertas = [];    // Vendas do caixa aberto (para o faturamento do mês)
 let fechamentos = [];      // Histórico de fechamentos
+let clientes = [];         // Atendimentos carregados (busca e avisos)
+let situacao = "";         // pago | parte | depois
+let lancadoEm = 0;         // Hora do último lançamento
+let avisoTimer;
 
 // --- UTILITÁRIOS ---
 const $ = (id) => document.getElementById(id);
 const moeda = (v) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
-// Aceita "1.234,50", "1234,50" e "1234.50"
+// Aceita "1.500", "1.234,50", "80,5", "80.50" e "R$ 80". Letras e negativos são recusados
 const lerValor = (texto) => {
-    const t = String(texto).trim();
-    return parseFloat(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t);
+    const t = String(texto).replace(/R\$|\s/g, '');
+    if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(t)) return parseFloat(t.replace(/\./g, '').replace(',', '.'));
+    if (/^\d+([.,]\d{1,2})?$/.test(t)) return parseFloat(t.replace(',', '.'));
+    return NaN;
 };
+const centavos = (v) => Math.round((Number(v) || 0) * 100) / 100;
+const textoValor = (v) => centavos(v).toFixed(2).replace('.', ',');
+
+// O Firestore grava primeiro no aparelho; não esperar o servidor evita travar sem internet
+const gravar = (promessa) => promessa.catch(erro => {
+    console.error(erro);
+    alert("O servidor recusou a gravação. Confira os dados e tente de novo.");
+});
 
 // Data do Firestore (ou de backup). Sem data = gravação ainda pendente, conta como agora
 const paraData = (d) => d && d.seconds ? new Date(d.seconds * 1000) : new Date();
@@ -94,7 +108,7 @@ function core() {
         vendasAbertas = [];
         snap.forEach(d => {
             const v = d.data();
-            vendasAbertas.push(v);
+            vendasAbertas.push({ ...v, id: d.id });
             if(cx[v.metodo] !== undefined) cx[v.metodo] += v.valor;
             cx.Total += v.valor;
         });
@@ -130,38 +144,15 @@ function core() {
             pList.append(linha);
         });
         if (planosLocal[escolhido]) sel.value = escolhido;
+        atualizarPagamento();
         alternar('lista-planos-gestao', 'vazio-planos', !snap.empty);
     });
 
     // 3. MONITORAR ATENDIMENTOS E DEVEDORES
     onSnapshot(query(collection(db, "atendimentos"), where("userId", "==", uid), orderBy("data", "desc")), snap => {
-        const listC = $('lista-clientes-atendidos');
-        const listD = $('lista-somente-devedores');
-        listC.replaceChildren();
-        listD.replaceChildren();
-        let total = 0, doMes = 0;
-
-        snap.forEach(d => {
-            const c = d.data(); const id = d.id;
-            const devendo = c.restante > 0;
-            const linha = () => {
-                const botao = el('button', 'row');
-                botao.type = 'button';
-                const info = el('span', 'info', c.nome);
-                info.append(el('small', '', `${c.servico ? c.servico + ' · ' : ''}${c.saldo} cortes restantes`));
-                botao.append(info, el('span', devendo ? 'value red' : 'value muted', devendo ? `Falta ${moeda(c.restante)}` : 'Pago'));
-                botao.onclick = () => abrirAcao(id, c.nome, c.saldo, c.restante);
-                return botao;
-            };
-            listC.append(linha());
-            if (devendo) { total += c.restante; listD.append(linha()); }
-            if (noMesAtual(c.data)) doMes++;
-        });
-
-        $('total-receber').innerText = moeda(total);
-        $('r-atendimentos').innerText = doMes;
-        alternar('lista-clientes-atendidos', 'vazio-clientes', !snap.empty);
-        alternar('lista-somente-devedores', 'msg-limpo', listD.childElementCount > 0);
+        clientes = [];
+        snap.forEach(d => clientes.push({ ...d.data(), id: d.id }));
+        desenharClientes();
     });
 
     // 4. MONITORAR HISTÓRICO E GRÁFICO (Performance)
@@ -205,6 +196,74 @@ function atualizarFaturamento() {
     $('r-faturamento').innerText = moeda(fechado + aberto);
 }
 
+// Linha de cliente: nome, serviço, cortes e a situação do pagamento
+function linhaCliente(c) {
+    const restante = centavos(c.restante);
+    const botao = el('button', 'row');
+    botao.type = 'button';
+    const info = el('span', 'info', c.nome);
+    info.append(el('small', '', `${c.servico ? c.servico + ' · ' : ''}${c.saldo || 0} cortes restantes`));
+    const [classe, texto] = restante > 0 ? ['red', `Falta pagar ${moeda(restante)}`]
+        : c.valorTotal > 0 ? ['paid', `Pago ${moeda(c.valorTotal)}`]
+        : ['muted', 'Sem valor'];
+    botao.append(info, el('span', `value ${classe}`, texto));
+    botao.onclick = () => abrirAcao(c.id);
+    return botao;
+}
+
+function desenharClientes() {
+    const devedores = clientes.filter(c => centavos(c.restante) > 0);
+    const busca = $('c-busca').value.trim().toLowerCase();
+    const visiveis = clientes.filter(c => String(c.nome).toLowerCase().includes(busca));
+
+    $('lista-clientes-atendidos').replaceChildren(...visiveis.map(linhaCliente));
+    if (clientes.length && !visiveis.length) $('lista-clientes-atendidos').append(el('div', 'row', 'Nenhum cliente com esse nome'));
+    $('lista-somente-devedores').replaceChildren(...devedores.map(linhaCliente));
+    $('nomes-clientes').replaceChildren(...[...new Set(clientes.map(c => c.nome))].map(n => new Option(n)));
+
+    $('total-receber').innerText = moeda(devedores.reduce((s, c) => s + c.restante, 0));
+    $('r-atendimentos').innerText = clientes.filter(c => noMesAtual(c.data)).length;
+    $('c-busca').hidden = clientes.length === 0;
+    alternar('lista-clientes-atendidos', 'vazio-clientes', clientes.length > 0);
+    alternar('lista-somente-devedores', 'msg-limpo', devedores.length > 0);
+    avisarDivida();
+}
+
+// --- CADASTRO DO CLIENTE ---
+function avisarDivida() {
+    const nome = $('c-nome').value.trim().toLowerCase();
+    const divida = clientes.filter(c => nome && String(c.nome).toLowerCase() === nome).reduce((s, c) => s + centavos(c.restante), 0);
+    $('c-aviso').hidden = !(divida > 0);
+    $('c-aviso').textContent = `Atenção: este cliente já deve ${moeda(divida)}.`;
+}
+
+// Mostra só os campos necessários e quanto ainda falta pagar
+function atualizarPagamento() {
+    const p = planosLocal[$('c-plano').value];
+    const preco = p ? centavos(p.preco) : 0;
+    const recebido = situacao === "pago" ? preco : situacao === "parte" ? lerValor($('c-recebido').value || "0") : 0;
+
+    $('c-valor').textContent = moeda(preco);
+    document.querySelectorAll('[data-situacao]').forEach(b => b.setAttribute('aria-pressed', b.dataset.situacao === situacao));
+    $('campo-recebido').hidden = situacao !== "parte";
+    $('campo-metodo').hidden = situacao !== "pago" && situacao !== "parte";
+
+    const status = $('c-status');
+    status.hidden = !(p && situacao);
+    if (status.hidden) return;
+    const falta = centavos(preco - recebido);
+    status.className = 'status';
+    if (isNaN(recebido) || recebido > preco) status.textContent = "Confira o valor recebido.";
+    else if (falta > 0) { status.classList.add('deve'); status.textContent = `Falta pagar ${moeda(falta)}`; }
+    else { status.classList.add('pago'); status.textContent = preco > 0 ? `Pago ${moeda(preco)}` : "Serviço sem valor"; }
+}
+
+document.querySelectorAll('[data-situacao]').forEach(b => b.onclick = () => { situacao = b.dataset.situacao; atualizarPagamento(); });
+$('c-plano').onchange = atualizarPagamento;
+$('c-recebido').oninput = atualizarPagamento;
+$('c-nome').oninput = avisarDivida;
+$('c-busca').oninput = desenharClientes;
+
 // --- NAVEGAÇÃO ---
 // Relatórios e Planos ficam dentro de "Mais"
 const tab = (id) => {
@@ -218,21 +277,26 @@ document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => tab(b.dat
 // Logout
 $('btnSair').onclick = () => { if(confirm("Deseja sair do sistema?")) signOut(auth); };
 
-// Deletar Atendimento ou Plano
-const excluir = async (colecao, id, pergunta) => {
-    if (!confirm(pergunta)) return false;
-    await deleteDoc(doc(db, colecao, id));
-    return true;
+// Deletar Plano ou Atendimento
+const excluir = (colecao, id, pergunta) => {
+    if (confirm(pergunta)) gravar(deleteDoc(doc(db, colecao, id)));
 };
 
 // --- PAINEL DO CLIENTE (PAGAMENTO / SALDO) ---
 const fecharModal = () => $('modalAcao').classList.remove('open');
 
-const abrirAcao = (id, nome, saldo, restante) => {
-    docAtivoId = id; saldoTemp = saldo; restanteTemp = restante;
-    $('modalNome').innerText = nome;
-    $('modalSaldoNum').innerText = saldo;
-    $('modalPgValor').value = restante > 0 ? restante.toFixed(2).replace('.', ',') : "";
+// O valor recebido começa vazio: mexer só no saldo não pode registrar pagamento
+const abrirAcao = (id) => {
+    const c = clientes.find(x => x.id === id);
+    if (!c || Date.now() - lancadoEm < 700) return;
+    docAtivoId = id; saldoTemp = c.saldo || 0; restanteTemp = centavos(c.restante);
+    $('modalNome').innerText = c.nome;
+    $('modalSaldoNum').innerText = saldoTemp;
+    $('modalStatus').textContent = restanteTemp > 0 ? `Falta pagar ${moeda(restanteTemp)}` : "Nada a pagar";
+    $('modalStatus').className = `status ${restanteTemp > 0 ? 'deve' : 'pago'}`;
+    $('modalPagamento').hidden = !(restanteTemp > 0);
+    $('modalPgValor').value = "";
+    $('modalPgMetodo').value = "";
     $('modalAcao').classList.add('open');
 };
 
@@ -243,99 +307,141 @@ const ajustarSaldo = (val) => {
 };
 $('btnMenos').onclick = () => ajustarSaldo(-1);
 $('btnMais').onclick = () => ajustarSaldo(1);
+$('btnQuitar').onclick = () => { $('modalPgValor').value = textoValor(restanteTemp); };
 $('btnCancelar').onclick = fecharModal;
-$('btnRemover').onclick = async () => {
-    if (await excluir("atendimentos", docAtivoId, "Deseja excluir este atendimento?")) fecharModal();
+
+// Remover o atendimento também tira do caixa aberto o que ele pagou
+$('btnRemover').onclick = () => {
+    const vendas = vendasAbertas.filter(v => v.atendimentoId === docAtivoId);
+    const total = vendas.reduce((s, v) => s + v.valor, 0);
+    if (!confirm(total > 0 ? `Excluir este atendimento e tirar ${moeda(total)} do caixa de hoje?` : "Deseja excluir este atendimento?")) return;
+    const lote = writeBatch(db);
+    lote.delete(doc(db, "atendimentos", docAtivoId));
+    vendas.forEach(v => lote.delete(doc(db, "vendas_dia", v.id)));
+    gravar(lote.commit());
+    fecharModal();
 };
 
-// Salvar alterações do Modal (Pagamento + Redução de Saldo)
-$('btnConfirmar').onclick = (e) => comBloqueio(e.currentTarget, async () => {
-    const vPg = lerValor($('modalPgValor').value || "0");
+// Salvar alterações do Modal (Pagamento + Saldo)
+$('btnConfirmar').onclick = () => {
+    if (!$('modalAcao').classList.contains('open')) return;
+    const texto = restanteTemp > 0 ? $('modalPgValor').value.trim() : "";
+    const vPg = texto ? lerValor(texto) : 0;
     const met = $('modalPgMetodo').value;
     if (isNaN(vPg)) return alert("Digite um valor válido.");
-    if(vPg > 0) {
-        await addDoc(collection(db, "vendas_dia"), {
-            valor: vPg, metodo: met, userId: auth.currentUser.uid, data: serverTimestamp()
+    if (vPg > restanteTemp) return alert(`Falta pagar só ${moeda(restanteTemp)}. Confira o valor.`);
+    if (vPg > 0 && !met) return alert("Escolha a forma de pagamento.");
+
+    const lote = writeBatch(db);
+    if (vPg > 0) {
+        lote.set(doc(collection(db, "vendas_dia")), {
+            valor: vPg, metodo: met, atendimentoId: docAtivoId, userId: auth.currentUser.uid, data: serverTimestamp()
         });
-        restanteTemp = Math.max(0, restanteTemp - vPg);
     }
-    await updateDoc(doc(db, "atendimentos", docAtivoId), { saldo: saldoTemp, restante: restanteTemp });
+    lote.update(doc(db, "atendimentos", docAtivoId), { saldo: saldoTemp, restante: centavos(restanteTemp - vPg) });
     fecharModal();
-});
+    gravar(lote.commit());
+};
 
 // --- INTERAÇÕES COM ELEMENTOS DA PÁGINA ---
 
 // 1. LANÇAR NOVO ATENDIMENTO
-$('btnSalvarCorte').onclick = (e) => comBloqueio(e.currentTarget, async () => {
+$('btnSalvarCorte').onclick = () => {
     const nome = $('c-nome').value.trim();
     const p = planosLocal[$('c-plano').value];
-    const pagamento = $('c-pagamento').value;
-    if(!nome || !p || !pagamento) return alert("Preencha o cliente, o serviço e o pagamento!");
+    const metodo = $('c-pagamento').value;
+    if (!nome) return alert("Digite o nome do cliente.");
+    if (!p) return alert("Escolha o serviço. Se não houver nenhum, crie um plano em Mais.");
+    if (!situacao) return alert("Marque: Pago, Pagou parte ou Falta pagar.");
+
+    const preco = centavos(p.preco);
+    let recebido = situacao === "pago" ? preco : 0;
+    if (situacao === "parte") {
+        recebido = lerValor($('c-recebido').value);
+        if (!(recebido > 0)) return alert("Digite quanto o cliente pagou. Se não pagou nada, marque Falta pagar.");
+        if (recebido >= preco) return alert(`O serviço custa ${moeda(preco)}. Se pagou tudo, marque Pago.`);
+    }
+    if (recebido > 0 && !metodo) return alert("Escolha a forma de pagamento.");
 
     const userId = auth.currentUser.uid;
-    const pago = pagamento !== "depois";
+    const atendimento = doc(collection(db, "atendimentos"));
     const lote = writeBatch(db); // Grava o atendimento e a venda juntos
-    lote.set(doc(collection(db, "atendimentos")), {
-        nome, servico: p.nome, valorTotal: p.preco, restante: pago ? 0 : p.preco, saldo: p.cortes,
+    lote.set(atendimento, {
+        nome, servico: p.nome, valorTotal: preco, restante: centavos(preco - recebido), saldo: p.cortes || 0,
         userId, data: serverTimestamp()
     });
-    if (pago && p.preco > 0) {
+    if (recebido > 0) {
         lote.set(doc(collection(db, "vendas_dia")), {
-            valor: p.preco, metodo: pagamento, userId, data: serverTimestamp()
+            valor: recebido, metodo, atendimentoId: atendimento.id, userId, data: serverTimestamp()
         });
     }
-    await lote.commit();
-    $('c-nome').value = ""; $('c-plano').value = ""; $('c-pagamento').value = "";
-});
+    // Limpa antes de gravar: um segundo toque não encontra nada para repetir
+    $('c-nome').value = $('c-plano').value = $('c-pagamento').value = $('c-recebido').value = "";
+    situacao = "";
+    atualizarPagamento();
+    avisarDivida();
+    lancadoEm = Date.now();
+    avisar(recebido < preco ? `${nome}: falta pagar ${moeda(preco - recebido)}` : `${nome}: atendimento pago`);
+    gravar(lote.commit());
+};
+
+// Aviso rápido na tela
+function avisar(texto) {
+    $('aviso').textContent = texto;
+    $('aviso').classList.add('visivel');
+    clearTimeout(avisoTimer);
+    avisoTimer = setTimeout(() => $('aviso').classList.remove('visivel'), 2500);
+}
 
 // 2. CRIAR NOVO PLANO
-$('btnNovoPlano').onclick = (e) => comBloqueio(e.currentTarget, async () => {
+$('btnNovoPlano').onclick = () => {
     const nome = $('p-nome').value.trim();
     const preco = lerValor($('p-preco').value);
-    const cortes = parseInt($('p-cortes').value, 10);
-    if(!nome || isNaN(preco) || isNaN(cortes)) return alert("Preencha os dados do plano corretamente!");
-    await addDoc(collection(db, "planos"), { nome, preco, cortes, userId: auth.currentUser.uid });
-    $('p-nome').value = ""; $('p-preco').value = ""; $('p-cortes').value = "";
-});
+    const cortes = Number($('p-cortes').value);
+    if (!nome) return alert("Digite o nome do plano.");
+    if (!(preco > 0)) return alert("O valor do plano precisa ser maior que zero.");
+    if (!Number.isInteger(cortes) || cortes < 1) return alert("A quantidade de cortes precisa ser 1 ou mais.");
+    $('p-nome').value = $('p-preco').value = $('p-cortes').value = "";
+    gravar(addDoc(collection(db, "planos"), { nome, preco, cortes, userId: auth.currentUser.uid }));
+};
 
 // 3. ENCERRAR CAIXA (SALVAR NO HISTÓRICO)
-document.getElementById('btnFecharCaixa').onclick = async () => {
-    const uid = auth.currentUser.uid;
-    const snap = await getDocs(query(collection(db, "vendas_dia"), where("userId", "==", uid)));
-    if(snap.empty) return alert("O caixa já está vazio!");
-    if(!confirm("Encerrar o caixa de hoje e salvar no histórico?")) return;
+$('btnFecharCaixa').onclick = () => {
+    const vendas = [...vendasAbertas];
+    if (!vendas.length) return alert("O caixa já está vazio!");
+    if (!confirm("Encerrar o caixa de hoje e salvar no histórico?")) return;
 
-    let resumo = { Pix: 0, Dinheiro: 0, Debito: 0, Credito: 0, Total: 0 };
-    snap.forEach(d => {
-        const v = d.data();
+    const resumo = { Pix: 0, Dinheiro: 0, Debito: 0, Credito: 0, Total: 0 };
+    vendas.forEach(v => {
         const m = v.metodo === "Débito" ? "Debito" : v.metodo === "Crédito" ? "Credito" : v.metodo;
-        resumo[m] += v.valor; resumo.Total += v.valor;
+        resumo[m] = centavos(resumo[m] + v.valor);
+        resumo.Total = centavos(resumo.Total + v.valor);
     });
 
-    await addDoc(collection(db, "historico_fechamentos"), {
-        userId: uid, totalDia: resumo.Total, detalhes: resumo, data: serverTimestamp()
+    const lote = writeBatch(db); // Histórico e limpeza do caixa juntos
+    lote.set(doc(collection(db, "historico_fechamentos")), {
+        userId: auth.currentUser.uid, totalDia: resumo.Total, detalhes: resumo, data: serverTimestamp()
     });
-
-    const promessas = snap.docs.map(d => deleteDoc(doc(db, "vendas_dia", d.id)));
-    await Promise.all(promessas);
+    vendas.forEach(v => lote.delete(doc(db, "vendas_dia", v.id)));
+    gravar(lote.commit());
     alert("Caixa encerrado com sucesso!");
 };
 
 // 4. SISTEMA DE BACKUP (BAIXAR JSON)
 document.getElementById('btnBackup').onclick = async () => {
     const uid = auth.currentUser.uid;
-    const dados = { atendimentos: [], planos: [], historico_fechamentos: [] };
-    const collections = ["atendimentos", "planos", "historico_fechamentos"];
+    const dados = { atendimentos: [], planos: [], historico_fechamentos: [], vendas_dia: [] };
+    const collections = Object.keys(dados);
     
     for (const col of collections) {
         const snap = await getDocs(query(collection(db, col), where("userId", "==", uid)));
-        snap.forEach(d => dados[col].push(d.data()));
+        snap.forEach(d => dados[col].push({ ...d.data(), _id: d.id }));
     }
 
     const blob = new Blob([JSON.stringify(dados, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url; a.download = `BarberCash_Backup_${new Date().toLocaleDateString()}.json`; a.click();
+    a.href = url; a.download = `Vitinho_da_Navalha_Backup_${new Date().toLocaleDateString('pt-BR').replace(/\//g, '-')}.json`; a.click();
 };
 
 // 5. SISTEMA DE IMPORTAÇÃO (SUBIR JSON)
@@ -350,16 +456,21 @@ document.getElementById('fileInput').onchange = (e) => {
             const uid = auth.currentUser.uid;
             if(!confirm("Isso adicionará os dados deste arquivo à sua conta. Confirmar?")) return;
 
+            const novosIds = {};
             const importar = async (col, lista) => {
-                for(const item of lista) { 
+                for (const { _id, ...item } of lista) {
                     item.userId = uid; // Vincula ao usuário atual
-                    await addDoc(collection(db, col), item); 
+                    if (item.data && item.data.seconds !== undefined) item.data = new Timestamp(item.data.seconds, item.data.nanoseconds || 0);
+                    if (item.atendimentoId) item.atendimentoId = novosIds[item.atendimentoId] || item.atendimentoId;
+                    const novo = await addDoc(collection(db, col), item);
+                    if (_id) novosIds[_id] = novo.id;
                 }
             };
 
-            if(dados.planos) await importar("planos", dados.planos);
-            if(dados.atendimentos) await importar("atendimentos", dados.atendimentos);
-            if(dados.historico_fechamentos) await importar("historico_fechamentos", dados.historico_fechamentos);
+            // atendimentos antes de vendas_dia, para refazer o vínculo
+            for (const col of ["planos", "atendimentos", "historico_fechamentos", "vendas_dia"]) {
+                if (dados[col]) await importar(col, dados[col]);
+            }
 
             alert("Importação concluída!"); location.reload();
         } catch (err) { alert("Arquivo JSON inválido ou corrompido."); }
@@ -388,3 +499,19 @@ document.getElementById('btnResetGeral').onclick = async () => {
     }
     alert("Sistema reiniciado do zero!"); location.reload();
 };
+// --- CELULAR: ajusta a altura quando o teclado abre ---
+const app_ = document.querySelector('.app');
+let alturaCheia = 0, larguraAtual = 0;
+const ajustarTela = () => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    if (vv.width !== larguraAtual) { larguraAtual = vv.width; alturaCheia = 0; } // girou o aparelho
+    alturaCheia = Math.max(alturaCheia, vv.height);
+    const teclado = alturaCheia - vv.height > 150;
+    app_.classList.toggle('teclado', teclado);
+    app_.style.height = teclado ? `${vv.height}px` : '';
+    app_.style.bottom = teclado ? 'auto' : '';
+    if (teclado && document.activeElement?.matches('input, select')) document.activeElement.scrollIntoView({ block: 'center' });
+};
+window.visualViewport?.addEventListener('resize', ajustarTela);
+ajustarTela();
