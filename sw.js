@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vitinho-navalha-v3';
+const CACHE_NAME = 'vitinho-navalha-v4';
 const assets = [
   './',
   './index.html',

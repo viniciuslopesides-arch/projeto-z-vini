@@ -19,19 +19,19 @@
 <div class="app">
     <header>
         <b class="brand">Vitinho <span>da Navalha</span></b>
-        <span id="user-display">…</span>
+        <span id="user-display" class="sk">Carregando</span>
     </header>
     <div class="pole" aria-hidden="true"></div>
 
     <main>
         <section id="aba-financas" class="section active">
             <h1>Caixa de hoje</h1>
-            <div class="card total"><span>Caixa atual</span><b id="f-total">R$ 0,00</b></div>
+            <div class="card total"><span>Caixa atual</span><b id="f-total" class="sk">R$ 0,00</b></div>
             <div class="card list">
-                <div class="row"><span>Pix</span><span class="value" id="f-pix">R$ 0,00</span></div>
-                <div class="row"><span>Dinheiro</span><span class="value" id="f-dinheiro">R$ 0,00</span></div>
-                <div class="row"><span>Débito</span><span class="value" id="f-debito">R$ 0,00</span></div>
-                <div class="row"><span>Crédito</span><span class="value" id="f-credito">R$ 0,00</span></div>
+                <div class="row"><span>Pix</span><span class="sk value" id="f-pix">R$ 0,00</span></div>
+                <div class="row"><span>Dinheiro</span><span class="sk value" id="f-dinheiro">R$ 0,00</span></div>
+                <div class="row"><span>Débito</span><span class="sk value" id="f-debito">R$ 0,00</span></div>
+                <div class="row"><span>Crédito</span><span class="sk value" id="f-credito">R$ 0,00</span></div>
             </div>
             <div class="spacer"></div>
             <button type="button" class="btn btn-primary" data-tab="aba-corte">Novo atendimento</button>
@@ -46,7 +46,7 @@
             <datalist id="nomes-clientes"></datalist>
             <p class="alert" id="c-aviso" hidden></p>
             <label class="field">Serviço
-                <select id="c-plano" required><option value="">Escolha o serviço</option></select>
+                <select id="c-plano" required><option value="">Carregando serviços...</option></select>
             </label>
             <div class="card list"><div class="row"><span>Valor do serviço</span><span class="value" id="c-valor">R$ 0,00</span></div></div>
             <div class="field">Pagamento
@@ -63,20 +63,21 @@
                 <select id="c-pagamento" required><option value="">Pix, dinheiro, débito ou crédito</option><option value="Pix">Pix</option><option value="Dinheiro">Dinheiro</option><option value="Débito">Débito</option><option value="Crédito">Crédito</option></select>
             </label>
             <p class="status" id="c-status" hidden></p>
+            <label class="check"><input type="checkbox" id="c-corte-hoje" checked> Já fez o primeiro corte hoje</label>
             <button type="button" class="btn btn-primary" id="btnSalvarCorte">Lançar atendimento</button>
             <h2>Clientes</h2>
             <input type="search" id="c-busca" placeholder="Buscar cliente" aria-label="Buscar cliente" hidden>
-            <div class="empty" id="vazio-clientes"><b>Nenhum atendimento ainda</b><span>Os lançamentos aparecem aqui.</span></div>
-            <div class="card list" id="lista-clientes-atendidos" hidden></div>
+            <div class="empty" id="vazio-clientes" hidden><b>Nenhum atendimento ainda</b><span>Os lançamentos aparecem aqui.</span></div>
+            <div class="card list" id="lista-clientes-atendidos" aria-busy="true"><div class="row" aria-hidden="true"><span class="sk">Nome do cliente aqui</span><span class="sk">R$ 00,00</span></div><div class="row" aria-hidden="true"><span class="sk">Nome do cliente aqui</span><span class="sk">R$ 00,00</span></div><div class="row" aria-hidden="true"><span class="sk">Nome do cliente aqui</span><span class="sk">R$ 00,00</span></div></div>
         </section>
 
         <section id="aba-devedores" class="section">
             <h1>Pendências</h1>
             <div class="card list">
-                <div class="row"><span>Total a receber</span><span class="value gold" id="total-receber">R$ 0,00</span></div>
+                <div class="row"><span>Total a receber</span><span class="sk value gold" id="total-receber">R$ 0,00</span></div>
             </div>
-            <div class="empty" id="msg-limpo"><b>Tudo em dia</b><span>Quando um cliente ficar devendo, ele aparece aqui.</span></div>
-            <div class="card list" id="lista-somente-devedores" hidden></div>
+            <div class="empty" id="msg-limpo" hidden><b>Tudo em dia</b><span>Quando um cliente ficar devendo, ele aparece aqui.</span></div>
+            <div class="card list" id="lista-somente-devedores" aria-busy="true"><div class="row" aria-hidden="true"><span class="sk">Nome do cliente aqui</span><span class="sk">R$ 00,00</span></div><div class="row" aria-hidden="true"><span class="sk">Nome do cliente aqui</span><span class="sk">R$ 00,00</span></div><div class="row" aria-hidden="true"><span class="sk">Nome do cliente aqui</span><span class="sk">R$ 00,00</span></div></div>
         </section>
 
         <section id="aba-mais" class="section">
@@ -102,13 +103,13 @@
         <section id="aba-relatorios" class="section">
             <h1>Relatórios</h1>
             <div class="card list">
-                <div class="row"><span>Faturamento do mês</span><span class="value gold" id="r-faturamento">R$ 0,00</span></div>
-                <div class="row"><span>Atendimentos</span><span class="value" id="r-atendimentos">0</span></div>
+                <div class="row"><span>Faturamento do mês</span><span class="sk value gold" id="r-faturamento">R$ 0,00</span></div>
+                <div class="row"><span>Atendimentos</span><span class="sk value" id="r-atendimentos">0</span></div>
             </div>
-            <div class="card chart is-empty" id="grafico-performance">Gráfico de faturamento por dia</div>
+            <div class="card chart is-empty" id="grafico-performance"><span class="sk sk-chart" aria-hidden="true"></span></div>
             <h2>Histórico de fechamentos</h2>
-            <div class="empty" id="vazio-historico"><b>Nenhum fechamento</b><span>Encerre o caixa para criar o primeiro.</span></div>
-            <div class="card list" id="lista-historico-detalhado" hidden></div>
+            <div class="empty" id="vazio-historico" hidden><b>Nenhum fechamento</b><span>Encerre o caixa para criar o primeiro.</span></div>
+            <div class="card list" id="lista-historico-detalhado" aria-busy="true"><div class="row" aria-hidden="true"><span class="sk">Nome do cliente aqui</span><span class="sk">R$ 00,00</span></div><div class="row" aria-hidden="true"><span class="sk">Nome do cliente aqui</span><span class="sk">R$ 00,00</span></div><div class="row" aria-hidden="true"><span class="sk">Nome do cliente aqui</span><span class="sk">R$ 00,00</span></div></div>
         </section>
 
         <section id="aba-planos" class="section">
@@ -124,8 +125,8 @@
             </label>
             <button type="button" class="btn btn-primary" id="btnNovoPlano">Criar plano</button>
             <h2>Planos criados</h2>
-            <div class="empty" id="vazio-planos"><b>Nenhum plano</b><span>Crie um pacote para vender aos clientes.</span></div>
-            <div class="card list" id="lista-planos-gestao" hidden></div>
+            <div class="empty" id="vazio-planos" hidden><b>Nenhum plano</b><span>Crie um pacote para vender aos clientes.</span></div>
+            <div class="card list" id="lista-planos-gestao" aria-busy="true"><div class="row" aria-hidden="true"><span class="sk">Nome do cliente aqui</span><span class="sk">R$ 00,00</span></div><div class="row" aria-hidden="true"><span class="sk">Nome do cliente aqui</span><span class="sk">R$ 00,00</span></div><div class="row" aria-hidden="true"><span class="sk">Nome do cliente aqui</span><span class="sk">R$ 00,00</span></div></div>
         </section>
     </main>
 
@@ -144,7 +145,7 @@
         <h2 id="modalNome">Cliente</h2>
         <div class="card list">
             <div class="row">
-                <span>Saldo de cortes</span>
+                <span>Saldo de cortes<small>Use − e + só para corrigir</small></span>
                 <div class="stepper">
                     <button type="button" id="btnMenos" aria-label="Diminuir saldo">−</button>
                     <b id="modalSaldoNum">0</b>
@@ -152,6 +153,14 @@
                 </div>
             </div>
         </div>
+        <div class="corte-novo">
+            <label class="field">Data do corte
+                <input type="date" id="modalCorteData">
+            </label>
+            <button type="button" class="btn btn-primary" id="btnCorte">Registrar corte</button>
+        </div>
+        <h3>Cortes realizados</h3>
+        <div class="card list" id="modalCortes"></div>
         <p class="status" id="modalStatus"></p>
         <div id="modalPagamento">
             <label class="field">Valor recebido agora (R$)
@@ -162,7 +171,7 @@
                 <select id="modalPgMetodo" required><option value="">Escolha a forma</option><option value="Pix">Pix</option><option value="Dinheiro">Dinheiro</option><option value="Débito">Débito</option><option value="Crédito">Crédito</option></select>
             </label>
         </div>
-        <button type="button" class="btn btn-primary" id="btnConfirmar">Confirmar registro</button>
+        <button type="button" class="btn btn-primary" id="btnConfirmar">Salvar pagamento e saldo</button>
         <button type="button" class="btn btn-danger" id="btnRemover">Remover atendimento</button>
         <button type="button" class="btn-link" id="btnCancelar">Cancelar</button>
     </div>
